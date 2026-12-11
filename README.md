@@ -8,13 +8,12 @@ Each project keeps one caller in main, immutable legal documents on its cla bran
 
 ## Configuration in each calling repository
 
-- CLA_ENABLED (repository variable): leave unset or false until all legal/privacy preconditions and storage checks are satisfied and signing is expressly opened.
+- CLA_ENABLED (repository variable): set to true only when the maintainer has expressly opened signing and confirmed all applicable legal/privacy preconditions and storage checks. False or unset blocks signing; this is the global emergency stop. No per-PR approval label is required.
 - CLA_DOCUMENT_SHA (repository variable): exact approved legal commit: SCAD AI IDE 281c4d24d464d97f30767efcc3cceaea0ab36f85; WeMatrix b90fc8cc042e7d41c70b1358cb1b9ec9fe545274. The workflow pins these independently from its own revision.
 - CLA_STORAGE_TOKEN (repository secret): separately managed credential restricted to private cla-records with contents write and metadata read. Repository credentials are not branch-scoped. Never put secrets here or in logs.
-- Create the label cla-signing-approved and apply it only after the maintainer verifies the applicable prior notice, consent and authorization conditions for that PR. Reassess on each head change, author change or new comment; remove approval immediately if conditions no longer hold. If privacy preconditions cannot be guaranteed, leave signing disabled and use the lawful private process in the agreement.
 - Use examples/caller.yml with an immutable workflow commit SHA. Project name, storage branch, numeric repository ID and approved legal SHA are centrally pinned; new projects or legal versions require a reviewed workflow revision.
 
-The action can scan existing PR comments when enabled, not only the latest comment. Before applying approval, review any existing signature declarations for timing and validity. Do not approve PRs containing premature declarations. The assistant's public replies and acceptance comments are not private.
+Opening an eligible PR automatically posts version-specific CLA, privacy and contribution guidance and invokes the assistant. Existing signatures are checked automatically; unsigned contributors receive the declaration prompt. No per-PR maintainer approval or label is needed for the routine technical flow. The adapter blocks premature or edited declarations detected in the comment history and untrusted assistant markers. These checks are not a guarantee of legal consent, and the upstream assistant can scan existing comments. The assistant's public replies and acceptance comments are not private. Where separate prior consent, identity disclosure or authorization is legally required, ensure it has been completed before signing; if this cannot be assured, leave signing disabled and arrange the private process in the agreement. Never treat the opening switch, notice or passing status as proof of separate consent.
 
 ## Merge enforcement
 
@@ -25,13 +24,13 @@ The adapter refuses large PRs, unlinked/bot/co-authored commits and cases where 
 ## Activation checklist
 
 1. Review legal and privacy documents and explicitly announce approved version and opening date; do not collect real signatures before applicable preconditions.
-2. Validate private storage access and backups, repository variable/secret configuration and label process.
+2. Validate private storage access and backups, repository variable/secret configuration and automatic notice process.
 3. Test in isolation, then with a genuine voluntary external fork PR: disabled, unsigned, signed, storage write, recheck, changed head, unrelated comments, non-main target, errors and unauthorized caller. Never create fake production signatures.
 4. Verify observed CLA / authorization status is attached to the current PR head. Enable required status in main ruleset only after passing tests. Restrict bypasses and protect workflow/legal refs. Do not treat a skipped job as signed.
 5. Keep manual rights review mandatory. If a check is unavailable or ambiguous, do not merge.
 
 ## Maintenance
 
-Pin each caller to a reviewed full commit SHA, and update both callers deliberately. Never change the legal SHA just to upgrade automation. No extra server or npm dependencies. The initial deployment is staged, not evidence of production activation.
+Pin each caller to a reviewed full commit SHA, and update both callers deliberately. Never change the legal SHA just to upgrade automation. No extra server or npm dependencies. Deployment and static validation are not evidence of production activation.
 
 Upstream: https://github.com/step-security/contributor-assistant-github-action/tree/b9bd60bf1b766fa48dae03427059187137236239
