@@ -1,0 +1,149 @@
+name: Reusable CLA
+on:
+  workflow_call:
+    secrets:
+      CLA_STORAGE_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  cla:
+    name: CLA assistant
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: cla-signature-store
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Validate event, configuration and coverage
+        id: prepare
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        env:
+          CLA_ENABLED: ${{ vars.CLA_ENABLED }}
+          CLA_DOCUMENT_SHA: ${{ vars.CLA_DOCUMENT_SHA }}
+          STORAGE_CONFIGURED: ${{ secrets.CLA_STORAGE_TOKEN != '' }}
+        with:
+          script: |
+            const projects = {
+              'peterisdev42/scad-ai-ide': {id: 1426747523, name: 'SCAD AI IDE', branch: 'scad-ai-ide', document: '281c4d24d464d97f30767efcc3cceaea0ab36f85'},
+              'peterisdev42/WeMatrix': {id: 1474034821, name: 'WeMatrix', branch: 'wematrix', document: 'b90fc8cc042e7d41c70b1358cb1b9ec9fe545274'}
+            };
+            const project = projects[process.env.GITHUB_REPOSITORY];
+            if (!project || context.payload.repository?.id !== project.id) {
+              core.setFailed('Unsupported caller repository');
+              return;
+            }
+            const p = context.payload;
+            const declaration = 'I agree to the CLA for ' + project.name + ' at commit ' + project.document + '.';
+            const isPR = context.eventName === 'pull_request_target';
+            const isComment = context.eventName === 'issue_comment' &&
+              p.issue?.pull_request && p.comment?.user?.type === 'User' &&
+              (p.comment.body === 'recheck' || p.comment.body === declaration);
+            if (!isPR && !isComment) return;
+            if (isPR && ['labeled', 'unlabeled'].includes(p.action) &&
+                p.label?.name !== 'cla-signing-approved') return;
+            const number = context.issue.number;
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
+            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.base.repo.id !== project.id) return;
+            // Never let a rerun of an old PR event publish success for a newer head.
+            if (isPR && p.pull_request?.head.sha !== pr.head.sha) return;
+            const sha = pr.head.sha;
+            const status = async (state, description) => github.rest.repos.createCommitStatus({
+              ...context.repo, sha, state, description, context: 'CLA / authorization',
+              target_url: process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID
+            });
+            const block = async (reason) => {
+              await status('failure', reason);
+              core.setFailed(reason);
+            };
+            await status('pending', 'Checking CLA eligibility');
+            if (process.env.CLA_ENABLED !== 'true' || process.env.CLA_DOCUMENT_SHA !== project.document ||
+                process.env.STORAGE_CONFIGURED !== 'true') {
+              await block('CLA signing not open or configuration incomplete'); return;
+            }
+            // Maintainer must verify the privacy and authorization prerequisites first.
+            if (!pr.labels.some(label => label.name === 'cla-signing-approved')) {
+              await block('Maintainer signing approval required'); return;
+            }
+            if (pr.commits < 1 || pr.commits > 100) {
+              await block('Commit coverage requires manual review'); return;
+            }
+            const {data: commits} = await github.rest.pulls.listCommits({
+              ...context.repo, pull_number: number, per_page: 100
+            });
+            const authors = new Set();
+            for (const c of commits) {
+              if (!c.author || c.author.type !== 'User' || !c.author.id ||
+                  c.author.login.endsWith('[bot]') || c.author.id === 41898282 ||
+                  /^\s*co-authored-by\s*:/im.test(c.commit.message)) {
+                await block('Unlinked, bot or co-authored commits require manual review'); return;
+              }
+              authors.add(c.author.id);
+            }
+            if (commits.length !== pr.commits || commits.at(-1)?.sha !== sha ||
+                !authors.has(pr.user.id)) {
+              await block('PR author or commit coverage requires manual review'); return;
+            }
+            const {data: latest} = await github.rest.pulls.get({...context.repo, pull_number: number});
+            if (latest.head.sha !== sha || latest.state !== 'open' || latest.base.ref !== 'main' ||
+                !latest.labels.some(label => label.name === 'cla-signing-approved')) {
+              await block('PR changed; recheck required'); return;
+            }
+            core.setOutput('sha', sha);
+            core.setOutput('number', String(number));
+            core.setOutput('document', project.document);
+            core.setOutput('branch', project.branch);
+            core.setOutput('declaration', declaration);
+            core.setOutput('ready', 'true');
+      - name: StepSecurity CLA Assistant
+        id: assistant
+        if: steps.prepare.outputs.ready == 'true'
+        uses: step-security/contributor-assistant-github-action@b9bd60bf1b766fa48dae03427059187137236239 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PERSONAL_ACCESS_TOKEN: ${{ secrets.CLA_STORAGE_TOKEN }}
+        with:
+          path-to-document: https://github.com/${{ github.repository }}/blob/${{ steps.prepare.outputs.document }}/CLA.md
+          path-to-signatures: signatures/${{ steps.prepare.outputs.document }}/cla.json
+          remote-organization-name: peterisdev42
+          remote-repository-name: cla-records
+          branch: ${{ steps.prepare.outputs.branch }}
+          custom-pr-sign-comment: ${{ steps.prepare.outputs.declaration }}
+          custom-notsigned-prcomment: >-
+            Before signing, read the [CLA](https://github.com/${{ github.repository }}/blob/${{ steps.prepare.outputs.document }}/CLA.md)
+            and [privacy notice](https://github.com/${{ github.repository }}/blob/${{ steps.prepare.outputs.document }}/CLA-PRIVACY.md).
+            Only sign after all applicable prior requirements are satisfied. Do not post private identity evidence.
+            To accept, post the exact declaration below. Maintainer rights review is still required before merge.
+          use-dco-flag: 'false'
+          lock-pullrequest-aftermerge: 'false'
+      - name: Publish status on the verified PR head
+        if: always() && steps.prepare.outputs.ready == 'true'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        env:
+          EXPECTED_SHA: ${{ steps.prepare.outputs.sha }}
+          PR_NUMBER: ${{ steps.prepare.outputs.number }}
+          ASSISTANT_OUTCOME: ${{ steps.assistant.outcome }}
+        with:
+          script: |
+            const sha = process.env.EXPECTED_SHA;
+            const {data: pr} = await github.rest.pulls.get({
+              ...context.repo, pull_number: Number(process.env.PR_NUMBER)
+            });
+            const unchanged = pr.head.sha === sha && pr.state === 'open' &&
+              pr.base.ref === 'main' && pr.base.repo.id === context.payload.repository.id &&
+              pr.labels.some(label => label.name === 'cla-signing-approved');
+            const ok = unchanged && process.env.ASSISTANT_OUTCOME === 'success';
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha, context: 'CLA / authorization',
+              state: ok ? 'success' : 'failure',
+              description: ok ? 'CLA assistant passed; rights review still required' : 'CLA incomplete, failed or PR changed',
+              target_url: process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID
+            });
+            if (!ok) core.setFailed('CLA authorization not confirmed');
