@@ -32,8 +32,18 @@ jobs:
         with:
           script: |
             const projects = {
-              'peterisdev42/scad-ai-ide': {id: 1426747523, name: 'SCAD AI IDE', branch: 'scad-ai-ide', document: '281c4d24d464d97f30767efcc3cceaea0ab36f85'},
-              'peterisdev42/WeMatrix': {id: 1474034821, name: 'WeMatrix', branch: 'wematrix', document: 'b90fc8cc042e7d41c70b1358cb1b9ec9fe545274'}
+              'peterisdev42/scad-ai-ide': {
+                id: 1426747523,
+                name: 'SCAD AI IDE',
+                branch: 'scad-ai-ide',
+                document: '8d1769599253508ac4ad796692e04c9cafcd23f4'
+              },
+              'peterisdev42/WeMatrix': {
+                id: 1474034821,
+                name: 'WeMatrix',
+                branch: 'wematrix',
+                document: '143890de2c1c6cb000fec05f6bda33bc107fe8bb'
+              }
             };
             const project = projects[process.env.GITHUB_REPOSITORY];
             if (!project || context.payload.repository?.id !== project.id) {
@@ -43,183 +53,227 @@ jobs:
 
             const p = context.payload;
             const isPR = context.eventName === 'pull_request_target';
-            const isCommentEvent = context.eventName === 'issue_comment' && Boolean(p.issue?.pull_request);
+            const isCommentEvent = context.eventName === 'issue_comment' &&
+              Boolean(p.issue?.pull_request);
             if (!isPR && !isCommentEvent) return;
 
             const number = context.issue.number;
-            let {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
-            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.base.repo.id !== project.id) return;
-            // Never let a rerun of an old PR event publish success for a newer head.
+            const {data: pr} = await github.rest.pulls.get({
+              ...context.repo, pull_number: number
+            });
+            if (pr.state !== 'open' || pr.base.ref !== 'main' ||
+                pr.base.repo.id !== project.id) return;
+
+            // Never let a rerun of an old PR event publish status for a newer head.
             if (isPR && p.pull_request?.head.sha !== pr.head.sha) return;
 
             const sha = pr.head.sha;
-            const declaration = 'I agree to the CLA for ' + project.name + ' at commit ' + project.document + '.';
+            const declaration = 'I agree to the CLA for ' + project.name +
+              ' at commit ' + project.document + '.';
             const sameDeclaration = value => typeof value === 'string' &&
               value.trim().toLowerCase() === declaration.toLowerCase();
-            const marker = '<!-- cla-notice:' + project.document + ' -->';
-            const noticeLabel = 'cla-notice-' + project.document.slice(0, 12);
-            const manualReviewLabel = 'cla-manual-review';
-            const commentParams = {...context.repo, issue_number: number};
+            const comment = p.comment;
+            const changedFrom = p.changes?.body?.from;
+            const declarationMutation = isCommentEvent &&
+              comment?.user?.type === 'User' &&
+              ['edited', 'deleted'].includes(p.action) &&
+              (sameDeclaration(comment.body) || sameDeclaration(changedFrom));
+            const relevantComment = isCommentEvent &&
+              p.action === 'created' &&
+              comment?.user?.type === 'User' &&
+              (sameDeclaration(comment.body) ||
+                String(comment.body || '').trim().toLowerCase() === 'recheck');
+            if (isCommentEvent && !declarationMutation && !relevantComment) return;
 
+            const commentParams = {...context.repo, issue_number: number};
+            const targetUrl = process.env.GITHUB_SERVER_URL + '/' +
+              process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID;
+            const status = async (state, description) =>
+              github.rest.repos.createCommitStatus({
+                ...context.repo, sha, state, description,
+                context: 'CLA / authorization', target_url: targetUrl
+              });
+            const block = async reason => {
+              await status('failure', reason);
+              core.setFailed(reason);
+            };
             const ensureLabel = async (name, color, description) => {
               try {
-                await github.rest.issues.createLabel({...context.repo, name, color, description});
+                await github.rest.issues.createLabel({
+                  ...context.repo, name, color, description
+                });
               } catch (error) {
                 if (error.status !== 422) throw error;
               }
               await github.rest.issues.addLabels({...commentParams, labels: [name]});
             };
 
-            const noticeUrl = process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY +
-              '/blob/' + project.document + '/';
-            const noticeBody = [
-              marker,
-              '### Contributor License Agreement',
-              'External copyrightable contributions require acceptance of the current CLA before merge.',
-              'Read the [CLA](' + noticeUrl + 'CLA.md), [privacy notice](' + noticeUrl +
-                'CLA-PRIVACY.md) and [contribution instructions](' + noticeUrl + 'CONTRIBUTING.md).',
-              'Your acceptance comment is public. Signature metadata is stored in a private repository. Do not post private identity evidence.',
-              'If any separate consent, identity disclosure or authorization is required, complete it privately before posting a declaration. Acceptance of the CLA does not replace separate privacy consent. Contact the maintainer privately if needed.',
-              'The CLA assistant will provide the signing declaration if a signature is required.'
-            ].join('\n\n');
+            try {
+              // Publish pending before any notice/comment/commit processing so an
+              // older green status cannot survive a failed recheck on the same head.
+              await status('pending', 'CLA verification in progress');
 
-            // The version-scoped marker is created only after the notice comment succeeds.
-            // It is an idempotency marker, not an approval or authorization label.
-            let notice;
-            const hasNoticeLabel = (pr.labels || []).some(label => label.name === noticeLabel);
-            if (!hasNoticeLabel) {
-              notice = (await github.rest.issues.createComment({...commentParams, body: noticeBody})).data;
-              await ensureLabel(
-                noticeLabel,
-                'ededed',
-                'Internal marker: the version-specific CLA and privacy notice was posted.'
+              const marker = '<!-- cla-notice:' + project.document + ' -->';
+              const noticeLabel = 'cla-notice-' + project.document.slice(0, 12);
+              const manualReviewLabel = 'cla-manual-review';
+              const noticeUrl = process.env.GITHUB_SERVER_URL + '/' +
+                process.env.GITHUB_REPOSITORY + '/blob/' + project.document + '/';
+              const noticeBody = [
+                marker,
+                '### Contributor License Agreement',
+                'External copyrightable contributions require acceptance of the current CLA before merge.',
+                'Read the [CLA](' + noticeUrl + 'CLA.md), [privacy notice](' +
+                  noticeUrl + 'CLA-PRIVACY.md) and [contribution instructions](' +
+                  noticeUrl + 'CONTRIBUTING.md).',
+                'Your acceptance comment is public. Signature metadata is stored in a private repository. Do not post private identity evidence.',
+                'If any separate consent, identity disclosure or authorization is required, complete it privately before posting a declaration. Acceptance of the CLA does not replace separate privacy consent. Contact the maintainer privately if needed.',
+                'The CLA assistant will provide the signing declaration if a signature is required.'
+              ].join('\n\n');
+
+              // The version label is an idempotency marker, not an approval label.
+              // Apply it before posting: if posting fails, the next run can inspect
+              // comments and retry without duplicating an already-created notice.
+              const hasNoticeLabel = (pr.labels || []).some(label =>
+                label.name === noticeLabel
               );
-            }
+              let notice;
+              let currentComments;
+              if (!hasNoticeLabel) {
+                await ensureLabel(
+                  noticeLabel,
+                  'ededed',
+                  'Internal marker: the version-specific CLA and privacy notice was posted.'
+                );
+                notice = (await github.rest.issues.createComment({
+                  ...commentParams, body: noticeBody
+                })).data;
+              } else {
+                currentComments = await github.paginate(
+                  github.rest.issues.listComments,
+                  {...commentParams, per_page: 100}
+                );
+                notice = currentComments.find(c =>
+                  c.user?.id === 41898282 && c.body?.includes(marker)
+                );
+                if (!notice) {
+                  notice = (await github.rest.issues.createComment({
+                    ...commentParams, body: noticeBody
+                  })).data;
+                }
+              }
 
-            // Do not inspect the triggering comment body until the notice marker exists.
-            if (isCommentEvent) {
-              const comment = p.comment;
-              const changedFrom = p.changes?.body?.from;
-              if (comment?.user?.type === 'User' &&
-                  ['edited', 'deleted'].includes(p.action) &&
-                  (sameDeclaration(comment.body) || sameDeclaration(changedFrom))) {
+              if (!currentComments) {
+                currentComments = await github.paginate(
+                  github.rest.issues.listComments,
+                  {...commentParams, per_page: 100}
+                );
+              }
+              if (notice && !currentComments.some(c => c.id === notice.id)) {
+                currentComments.push(notice);
+              }
+              if (!notice) {
+                await block('Could not establish the version-specific privacy notice');
+                return;
+              }
+
+              if (declarationMutation) {
                 await ensureLabel(
                   manualReviewLabel,
                   'b60205',
                   'A CLA acceptance comment changed or was deleted; maintainer review is required.'
                 );
-                const status = await github.rest.repos.createCommitStatus({
-                  ...context.repo, sha, state: 'failure',
-                  description: 'CLA acceptance comment changed; manual review required',
-                  context: 'CLA / authorization',
-                  target_url: process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY +
-                    '/actions/runs/' + process.env.GITHUB_RUN_ID
-                });
-                core.setFailed('CLA acceptance comment was edited or deleted; maintainer review is required before merge.');
+                await block('CLA acceptance comment changed or was deleted; manual review required');
                 return;
               }
 
-              const isRelevantComment = p.action === 'created' &&
-                comment?.user?.type === 'User' &&
-                (comment.body === 'recheck' || comment.body === declaration);
-              if (!isRelevantComment) return;
-            }
-
-            const status = async (state, description) => github.rest.repos.createCommitStatus({
-              ...context.repo, sha, state, description, context: 'CLA / authorization',
-              target_url: process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY +
-                '/actions/runs/' + process.env.GITHUB_RUN_ID
-            });
-            const block = async (reason) => {
-              await status('failure', reason);
-              core.setFailed(reason);
-            };
-
-            if ((pr.labels || []).some(label => label.name === manualReviewLabel)) {
-              await block('CLA acceptance history requires maintainer review');
-              return;
-            }
-
-            // The first PR event posts the notice before any commit/comment scan.
-            // Later events rely on the version-scoped marker and verify the notice comment.
-            let currentComments;
-            if (!notice) {
-              currentComments = await github.paginate(github.rest.issues.listComments, {
-                ...commentParams, per_page: 100
+              const {data: currentPR} = await github.rest.pulls.get({
+                ...context.repo, pull_number: number
               });
-              notice = currentComments.find(c => c.user?.id === 41898282 && c.body?.includes(marker));
-              if (!notice) {
-                notice = (await github.rest.issues.createComment({...commentParams, body: noticeBody})).data;
-              }
-            }
-            currentComments = await github.paginate(github.rest.issues.listComments, {
-              ...commentParams, per_page: 100
-            });
-            if (!notice) {
-              notice = currentComments.find(c => c.user?.id === 41898282 && c.body?.includes(marker));
-            }
-            if (!notice) {
-              await block('Could not establish the version-specific privacy notice');
-              return;
-            }
-
-            await status('pending', 'Checking CLA eligibility');
-            if (process.env.CLA_ENABLED !== 'true' ||
-                process.env.CLA_DOCUMENT_SHA !== project.document ||
-                process.env.STORAGE_CONFIGURED !== 'true') {
-              await block('CLA signing not open or configuration incomplete');
-              return;
-            }
-
-            if (pr.commits < 1 || pr.commits > 100) {
-              await block('Commit coverage requires manual review');
-              return;
-            }
-            const {data: commits} = await github.rest.pulls.listCommits({
-              ...context.repo, pull_number: number, per_page: 100
-            });
-            const authors = new Set();
-            for (const c of commits) {
-              if (!c.author || c.author.type !== 'User' || !c.author.id ||
-                  c.author.login.endsWith('[bot]') || c.author.id === 41898282 ||
-                  /^\s*co-authored-by\s*:/im.test(c.commit.message)) {
-                await block('Unlinked, bot or co-authored commits require manual review');
+              if (currentPR.head.sha !== sha || currentPR.state !== 'open' ||
+                  currentPR.base.ref !== 'main' || currentPR.base.repo.id !== project.id) {
+                await block('PR changed; recheck required');
                 return;
               }
-              authors.add(c.author.id);
-            }
-            if (commits.length !== pr.commits || commits.at(-1)?.sha !== sha ||
-                !authors.has(pr.user.id)) {
-              await block('PR author or commit coverage requires manual review');
-              return;
-            }
+              if ((currentPR.labels || []).some(label =>
+                label.name === manualReviewLabel
+              )) {
+                await block('CLA acceptance history requires maintainer review');
+                return;
+              }
 
-            // The unmodified assistant scans earlier comments too. Never accept a
-            // declaration that predates the version-specific notice or was edited.
-            if (currentComments.some(c => c.user?.id !== 41898282 &&
-                /CLA Assistant Lite bot/m.test(c.body || ''))) {
-              await block('Untrusted CLA bot marker; manual review required');
-              return;
-            }
-            if (currentComments.some(c => c.user?.type === 'User' &&
-                sameDeclaration(c.body) &&
-                (Date.parse(c.created_at) <= Date.parse(notice.created_at) ||
-                 c.updated_at !== c.created_at))) {
-              await block('Premature or edited declaration; manual review required');
-              return;
-            }
+              // Fail closed before inspecting contributor/comment data if the
+              // maintainer has not opened signing or the approved version is stale.
+              if (process.env.CLA_ENABLED !== 'true' ||
+                  process.env.CLA_DOCUMENT_SHA !== project.document ||
+                  process.env.STORAGE_CONFIGURED !== 'true') {
+                await block('CLA signing not open or configuration incomplete');
+                return;
+              }
 
-            const {data: latest} = await github.rest.pulls.get({...context.repo, pull_number: number});
-            if (latest.head.sha !== sha || latest.state !== 'open' || latest.base.ref !== 'main') {
-              await block('PR changed; recheck required');
-              return;
+              if (currentPR.commits < 1 || currentPR.commits > 100) {
+                await block('Commit coverage requires manual review');
+                return;
+              }
+              const {data: commits} = await github.rest.pulls.listCommits({
+                ...context.repo, pull_number: number, per_page: 100
+              });
+              const authors = new Set();
+              for (const c of commits) {
+                if (!c.author || c.author.type !== 'User' || !c.author.id ||
+                    c.author.login.endsWith('[bot]') || c.author.id === 41898282 ||
+                    /^\s*co-authored-by\s*:/im.test(c.commit.message)) {
+                  await block('Unlinked, bot or co-authored commits require manual review');
+                  return;
+                }
+                authors.add(c.author.id);
+              }
+              if (commits.length !== currentPR.commits ||
+                  commits.at(-1)?.sha !== sha || !authors.has(currentPR.user.id)) {
+                await block('PR author or commit coverage requires manual review');
+                return;
+              }
+
+              // The upstream assistant scans comments too. Reject declarations
+              // posted before notice or edited after creation.
+              if (currentComments.some(c =>
+                c.user?.id !== 41898282 &&
+                /CLA Assistant Lite bot/m.test(c.body || '')
+              )) {
+                await block('Untrusted CLA bot marker; manual review required');
+                return;
+              }
+              if (currentComments.some(c => {
+                if (c.user?.type !== 'User' || !sameDeclaration(c.body)) return false;
+                const created = Date.parse(c.created_at);
+                const updated = Date.parse(c.updated_at || c.created_at);
+                return created <= Date.parse(notice.created_at) ||
+                  (Number.isFinite(created) && Number.isFinite(updated) && updated > created);
+              })) {
+                await block('Premature or edited declaration; manual review required');
+                return;
+              }
+
+              const {data: latest} = await github.rest.pulls.get({
+                ...context.repo, pull_number: number
+              });
+              if (latest.head.sha !== sha || latest.state !== 'open' ||
+                  latest.base.ref !== 'main' || latest.base.repo.id !== project.id) {
+                await block('PR changed; recheck required');
+                return;
+              }
+
+              core.setOutput('sha', sha);
+              core.setOutput('number', String(number));
+              core.setOutput('document', project.document);
+              core.setOutput('branch', project.branch);
+              core.setOutput('repository_id', String(project.id));
+              core.setOutput('declaration', declaration);
+              core.setOutput('ready', 'true');
+            } catch (error) {
+              await status('failure', 'CLA processing error; manual review required')
+                .catch(statusError => core.error('Could not publish failure status: ' + statusError));
+              core.setFailed(error?.message || String(error));
             }
-            core.setOutput('sha', sha);
-            core.setOutput('number', String(number));
-            core.setOutput('document', project.document);
-            core.setOutput('branch', project.branch);
-            core.setOutput('declaration', declaration);
-            core.setOutput('ready', 'true');
 
       - name: StepSecurity CLA Assistant
         id: assistant
@@ -249,6 +303,7 @@ jobs:
         env:
           EXPECTED_SHA: ${{ steps.prepare.outputs.sha }}
           PR_NUMBER: ${{ steps.prepare.outputs.number }}
+          EXPECTED_REPOSITORY_ID: ${{ steps.prepare.outputs.repository_id }}
           ASSISTANT_OUTCOME: ${{ steps.assistant.outcome }}
         with:
           script: |
@@ -257,7 +312,8 @@ jobs:
               ...context.repo, pull_number: Number(process.env.PR_NUMBER)
             });
             const unchanged = pr.head.sha === sha && pr.state === 'open' &&
-              pr.base.ref === 'main' && pr.base.repo.id === context.payload.repository.id;
+              pr.base.ref === 'main' &&
+              String(pr.base.repo.id) === process.env.EXPECTED_REPOSITORY_ID;
             const ok = unchanged && process.env.ASSISTANT_OUTCOME === 'success';
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha, context: 'CLA / authorization',
