@@ -1,11 +1,11 @@
-# Replace WORKFLOW_COMMIT_SHA with the audited full commit SHA before use.
+# Example only: replace WORKFLOW_COMMIT_SHA with the audited full commit SHA.
 name: CLA Assistant
 on:
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
   issue_comment:
-    types: [created]
+    types: [created, edited, deleted]
 permissions:
   actions: read
   contents: read
@@ -14,6 +14,6 @@ permissions:
   statuses: write
 jobs:
   cla:
-    uses: peterisdev42/cla-workflows/.github/workflows/cla.yml@WORKFLOW_COMMIT_SHA
+    uses: peterisdev42/cla-workflows/.github/workflows/cla.yml@192f4de4c26fc57dfba9f6d77bea696fdc2d2213
     secrets:
       CLA_STORAGE_TOKEN: ${{ secrets.CLA_STORAGE_TOKEN }}
