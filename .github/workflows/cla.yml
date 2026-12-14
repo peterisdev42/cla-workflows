@@ -124,7 +124,8 @@ jobs:
                 'External copyrightable contributions require acceptance of the current CLA before merge.',
                 'Read the [CLA](' + noticeUrl + 'CLA.md), [privacy notice](' +
                   noticeUrl + 'CLA-PRIVACY.md) and [contribution instructions](' +
-                  noticeUrl + 'CONTRIBUTING.md).',
+                  process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY +
+                  '/blob/cla/CONTRIBUTING.md).',
                 'Your acceptance comment is public. Signature metadata is stored in a private repository. Do not post private identity evidence.',
                 'If any separate consent, identity disclosure or authorization is required, complete it privately before posting a declaration. Acceptance of the CLA does not replace separate privacy consent. Contact the maintainer privately if needed.',
                 'The CLA assistant will provide the signing declaration if a signature is required.'
