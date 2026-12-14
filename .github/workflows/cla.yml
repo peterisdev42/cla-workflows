@@ -36,13 +36,13 @@ jobs:
                 id: 1426747523,
                 name: 'SCAD AI IDE',
                 branch: 'scad-ai-ide',
-                document: '2166846e12a70ea2e371ed8398433f64bd98c9e2'
+                document: '281c4d24d464d97f30767efcc3cceaea0ab36f85'
               },
               'peterisdev42/WeMatrix': {
                 id: 1474034821,
                 name: 'WeMatrix',
                 branch: 'wematrix',
-                document: '13f68e2cad4579b19874a375a7de640a1783cfa8'
+                document: 'b90fc8cc042e7d41c70b1358cb1b9ec9fe545274'
               }
             };
             const project = projects[process.env.GITHUB_REPOSITORY];
