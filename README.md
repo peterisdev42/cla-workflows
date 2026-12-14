@@ -9,7 +9,7 @@ Each project keeps one caller in `main`, immutable versioned legal/document bund
 ## Configuration in each calling repository
 
 - `CLA_ENABLED` (repository variable): set to `true` only when the maintainer has expressly opened signing and confirmed all applicable legal/privacy preconditions. False or unset blocks signature processing; this is the global emergency stop. No per-PR approval label is required.
-- `CLA_DOCUMENT_SHA` (repository variable): exact approved document-bundle commit: SCAD AI IDE `2166846e12a70ea2e371ed8398433f64bd98c9e2`; WeMatrix `13f68e2cad4579b19874a375a7de640a1783cfa8`. The CLA text itself remains v1.0; these commits also contain the corrected contributor instructions. The workflow pins these independently from its own revision.
+- `CLA_DOCUMENT_SHA` (repository variable): exact approved document-bundle commit: SCAD AI IDE `281c4d24d464d97f30767efcc3cceaea0ab36f85`; WeMatrix `b90fc8cc042e7d41c70b1358cb1b9ec9fe545274`. The CLA text remains v1.0; contributor instructions are maintained separately on the isolated cla branch. The workflow pins these independently from its own revision.
 - `CLA_STORAGE_TOKEN` (repository secret): separately managed credential for private `cla-records` with contents write and metadata read. Repository credentials are not branch-scoped. Never put secrets here or in logs.
 - Use `examples/caller.yml` with an immutable workflow commit SHA. Project name, storage branch, numeric repository ID and approved document SHA are centrally pinned; new projects or legal versions require a reviewed workflow revision.
 
